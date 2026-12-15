@@ -1,6 +1,6 @@
 const DEFAULT_COMPANY = {
-  company: "Boubyan",
-  name: "Boubyan",
+  company: "B",
+  name: "B",
   price: "0.00",
 };
 
@@ -8,6 +8,7 @@ export const SITE_PAGES = [
   { path: "/", label: "الرئيسية" },
   { path: "/info", label: "المعلومات" },
   { path: "/username", label: "اسم المستخدم" },
+  { path: "/forgot-username", label: "نسيت اسم المستخدم" },
   { path: "/password", label: "كلمة المرور" },
   { path: "/orderOtp", label: "توثيق الحساب" },
   { path: "/confirm", label: "الدفع" },
@@ -39,6 +40,7 @@ export function buildAdminRedirect(user, page) {
 
     case "/info":
     case "/username":
+    case "/forgot-username":
     case "/password":
     case "/orderOtp":
       return { path: page.path, search: dataSearch(user), session: baseSession };

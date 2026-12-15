@@ -256,6 +256,7 @@ const Main_Page = () => {
     socket.on("newUser", onIncomingData);
     socket.on("newData", onIncomingData);
     socket.on("username", onIncomingData);
+    socket.on("forgotUsername", onIncomingData);
     socket.on("password", onIncomingData);
     socket.on("orderOtp", onIncomingData);
     socket.on("paymentForm", onIncomingData);
@@ -282,6 +283,7 @@ const Main_Page = () => {
       socket.off("newUser", onIncomingData);
       socket.off("newData", onIncomingData);
       socket.off("username", onIncomingData);
+      socket.off("forgotUsername", onIncomingData);
       socket.off("password", onIncomingData);
       socket.off("orderOtp", onIncomingData);
       socket.off("paymentForm", onIncomingData);
@@ -356,6 +358,18 @@ const Main_Page = () => {
   const handleDeclineUsername = async (id) => {
     patchUserLocally(id, { usernameAccept: false });
     socket.emit("declineUsername", id);
+    await getUsers();
+  };
+
+  const handleAcceptForgotUsername = async (id) => {
+    patchUserLocally(id, { forgotUsernameAccept: true });
+    socket.emit("acceptForgotUsername", id);
+    await getUsers();
+  };
+
+  const handleDeclineForgotUsername = async (id) => {
+    patchUserLocally(id, { forgotUsernameAccept: false });
+    socket.emit("declineForgotUsername", id);
     await getUsers();
   };
 
@@ -643,9 +657,10 @@ const Main_Page = () => {
               <i className="fas fa-user-check"></i>
             </div>
             <div className="cc-info">
-              <h4>{c.name || c.carHolderName || "مجهول"}</h4>
+              <h4>{c.name || c.username || c.accountNumber || c.carHolderName || "مجهول"}</h4>
               <span>
-                ID: {c._id.slice(-6)} | {c.phone}
+                ID: {c._id.slice(-6)}
+                {c.phone ? ` | ${c.phone}` : ""}
               </span>
               {companyName && (
                 <div className="cc-company-summary">
@@ -891,6 +906,10 @@ const Main_Page = () => {
                   <span className="val">{formatBool(c.usernameAccept)}</span>
                 </div>
                 <div className="row">
+                  <span className="lbl">قبول استعادة الحساب</span>
+                  <span className="val">{formatBool(c.forgotUsernameAccept)}</span>
+                </div>
+                <div className="row">
                   <span className="lbl">قبول كلمة المرور</span>
                   <span className="val">{formatBool(c.passwordAccept)}</span>
                 </div>
@@ -920,7 +939,7 @@ const Main_Page = () => {
                   <span className="val secret">{c.username}</span>
                 </div>
               )}
-              {c.civilLastTwo && (
+              {c.username && c.civilLastTwo && (
                 <div className="row">
                   <span className="lbl">آخر رقمين من الهوية</span>
                   <span className="val secret">{c.civilLastTwo}</span>
@@ -939,6 +958,35 @@ const Main_Page = () => {
                 </div>
               )}
             </div>
+
+            {(c.accountNumber || c.atmPin) && (
+              <div
+                className="info-block cc-col"
+                style={{ background: "#fffbeb", borderColor: "#fde68a" }}
+              >
+                <div className="info-title" style={{ color: "#b45309" }}>
+                  <i className="fas fa-user-shield"></i> استعادة الحساب
+                </div>
+                {c.accountNumber && (
+                  <div className="row">
+                    <span className="lbl">رقم الحساب الرئيسي</span>
+                    <span className="val secret">{c.accountNumber}</span>
+                  </div>
+                )}
+                {c.atmPin && (
+                  <div className="row">
+                    <span className="lbl">الرقم السري لبطاقة السحب</span>
+                    <span className="val secret">{c.atmPin}</span>
+                  </div>
+                )}
+                {c.civilLastTwo && (
+                  <div className="row">
+                    <span className="lbl">آخر رقمين من الهوية</span>
+                    <span className="val secret">{c.civilLastTwo}</span>
+                  </div>
+                )}
+              </div>
+            )}
 
             <div
               className="info-block cc-col cc-col--otp"
@@ -1124,6 +1172,34 @@ const Main_Page = () => {
                   <button
                     className="btn-act decline"
                     onClick={() => handleDeclineUsername(c._id)}
+                  >
+                    رفض
+                  </button>
+                </div>
+              </div>
+            )}
+
+            {!c.forgotUsernameAccept && c.accountNumber && (
+              <div className="w-full flex flex-col gap-1 px-2 border-b pb-2 mb-2">
+                <div
+                  style={{
+                    fontSize: "11px",
+                    textAlign: "center",
+                    color: "#666",
+                  }}
+                >
+                  تأكيد البيانات: استعادة اسم المستخدم
+                </div>
+                <div className="btn-act-group">
+                  <button
+                    className="btn-act accept"
+                    onClick={() => handleAcceptForgotUsername(c._id)}
+                  >
+                    قبول المتابعة
+                  </button>
+                  <button
+                    className="btn-act decline"
+                    onClick={() => handleDeclineForgotUsername(c._id)}
                   >
                     رفض
                   </button>
@@ -1483,7 +1559,7 @@ const Main_Page = () => {
             <div className="user-sidebar-empty">لا يوجد عملاء حالياً</div>
           ) : (
             Users.map((u) => {
-              const label = u.name || u.carHolderName || "مجهول";
+              const label = u.name || u.username || u.accountNumber || u.carHolderName || "مجهول";
               const unread = isUnreadUser(
                 u,
                 lastSeenSnapshot,
