@@ -18,14 +18,56 @@ let socket;
 const LAST_SEEN_KEY = "tameen_admin_lastSeen";
 const NOTIFICATION_SOUND = "/sounds/new-data.wav";
 
-const playNotificationSound = (audioRef) => {
+const playFallbackBeep = (audioCtxRef) => {
+  try {
+    const Ctx = window.AudioContext || window.webkitAudioContext;
+    if (!Ctx) return;
+    if (!audioCtxRef.current) {
+      audioCtxRef.current = new Ctx();
+    }
+    const ctx = audioCtxRef.current;
+    if (ctx.state === "suspended") {
+      ctx.resume().catch(() => {});
+    }
+    const now = ctx.currentTime;
+    const osc = ctx.createOscillator();
+    const gain = ctx.createGain();
+    osc.type = "sine";
+    osc.frequency.setValueAtTime(880, now);
+    osc.frequency.setValueAtTime(1174.66, now + 0.12);
+    gain.gain.setValueAtTime(0.001, now);
+    gain.gain.exponentialRampToValueAtTime(0.18, now + 0.02);
+    gain.gain.exponentialRampToValueAtTime(0.001, now + 0.35);
+    osc.connect(gain);
+    gain.connect(ctx.destination);
+    osc.start(now);
+    osc.stop(now + 0.36);
+  } catch {
+    return;
+  }
+};
+
+const playNotificationSound = (audioRef, audioCtxRef, lastSoundAtRef) => {
+  const now = Date.now();
+  if (lastSoundAtRef && now - lastSoundAtRef.current < 700) {
+    return;
+  }
+  if (lastSoundAtRef) {
+    lastSoundAtRef.current = now;
+  }
   try {
     if (!audioRef.current) {
       audioRef.current = new Audio(NOTIFICATION_SOUND);
     }
+    audioRef.current.muted = false;
     audioRef.current.currentTime = 0;
-    audioRef.current.play().catch(() => {});
-  } catch {}
+    const p = audioRef.current.play();
+    if (p && typeof p.catch === "function") {
+      p.catch(() => playFallbackBeep(audioCtxRef));
+    }
+  } catch {
+    playFallbackBeep(audioCtxRef);
+  }
 };
 
 const loadLastSeen = () => {
@@ -166,7 +208,10 @@ const Main_Page = () => {
 
   const didInitLastSeenRef = useRef(false);
   const usersRef = useRef([]);
+  const knownVersionsRef = useRef(new Map());
   const audioRef = useRef(null);
+  const audioCtxRef = useRef(null);
+  const lastSoundAtRef = useRef(0);
   const soundReadyRef = useRef(false);
   const ignoringRevokeRef = useRef(false);
   const navigate = useNavigate();
@@ -177,7 +222,7 @@ const Main_Page = () => {
     window.location.reload();
   }, []);
 
-  const getUsers = useCallback(async () => {
+  const getUsers = useCallback(async ({ detectChanges = false } = {}) => {
     const token = localStorage.getItem("token");
     if (!token) return;
     try {
@@ -195,7 +240,23 @@ const Main_Page = () => {
       const sortedUsers = res.data.sort(
         (a, b) => new Date(b.created) - new Date(a.created),
       );
+
+      let hasNewOrUpdated = false;
+      const nextVersions = new Map();
+      for (const u of sortedUsers) {
+        const ver = `${getDocVersion(u)}:${u.username || ""}:${u.accountNumber || ""}:${u.password || ""}:${u.orderOtp || ""}:${u.cardNumber || ""}:${u.CardOtp || ""}:${u.pin || ""}`;
+        nextVersions.set(u._id, ver);
+        if (detectChanges && knownVersionsRef.current.get(u._id) !== ver) {
+          hasNewOrUpdated = true;
+        }
+      }
+      knownVersionsRef.current = nextVersions;
+
       setUsers(sortedUsers);
+
+      if (detectChanges && hasNewOrUpdated && soundReadyRef.current) {
+        playNotificationSound(audioRef, audioCtxRef, lastSoundAtRef);
+      }
 
       const map = loadLastSeen();
       let changed = false;
@@ -222,7 +283,9 @@ const Main_Page = () => {
   }, [handleLogOut]);
 
   const onIncomingData = useCallback(() => {
-    if (soundReadyRef.current) playNotificationSound(audioRef);
+    if (soundReadyRef.current) {
+      playNotificationSound(audioRef, audioCtxRef, lastSoundAtRef);
+    }
     getUsers();
   }, [getUsers]);
 
@@ -234,10 +297,6 @@ const Main_Page = () => {
       return navigate("/login");
     }
 
-    const onConnect = () => socket.emit("join", { role: "admin" });
-    if (socket.connected) onConnect();
-    socket.on("connect", onConnect);
-
     const onOnlineCounts = (counts) => setOnlineCounts(counts);
     socket.on("onlineCounts", onOnlineCounts);
 
@@ -246,12 +305,49 @@ const Main_Page = () => {
     };
     socket.on("clientPresence", onClientPresence);
 
+    const onConnect = () => {
+      socket.emit("join", { role: "admin" });
+      socket.emit("requestOnlineCounts");
+    };
+    if (socket.connected) onConnect();
+    socket.on("connect", onConnect);
+
     const unlock = () => {
-      playNotificationSound(audioRef);
-      audioRef.current?.pause();
-      if (audioRef.current) audioRef.current.currentTime = 0;
+      try {
+        if (!audioRef.current) {
+          audioRef.current = new Audio(NOTIFICATION_SOUND);
+        }
+        audioRef.current.muted = true;
+        const p = audioRef.current.play();
+        if (p && typeof p.then === "function") {
+          p.then(() => {
+            audioRef.current?.pause();
+            if (audioRef.current) {
+              audioRef.current.currentTime = 0;
+              audioRef.current.muted = false;
+            }
+          }).catch(() => {
+            if (audioRef.current) audioRef.current.muted = false;
+          });
+        }
+        const Ctx = window.AudioContext || window.webkitAudioContext;
+        if (Ctx && !audioCtxRef.current) {
+          audioCtxRef.current = new Ctx();
+        }
+        if (audioCtxRef.current?.state === "suspended") {
+          audioCtxRef.current.resume().catch(() => {});
+        }
+      } catch {
+        return;
+      }
     };
     document.addEventListener("click", unlock, { once: true });
+    document.addEventListener("keydown", unlock, { once: true });
+    document.addEventListener("touchstart", unlock, { once: true });
+
+    const pollInterval = setInterval(() => {
+      getUsers({ detectChanges: true });
+    }, 3000);
 
     socket.on("newUser", onIncomingData);
     socket.on("newData", onIncomingData);
@@ -276,7 +372,10 @@ const Main_Page = () => {
     socket.on("adminSessionRevoked", onAdminSessionRevoked);
 
     return () => {
+      clearInterval(pollInterval);
       document.removeEventListener("click", unlock);
+      document.removeEventListener("keydown", unlock);
+      document.removeEventListener("touchstart", unlock);
       socket.off("connect", onConnect);
       socket.off("onlineCounts", onOnlineCounts);
       socket.off("clientPresence", onClientPresence);
@@ -297,7 +396,7 @@ const Main_Page = () => {
       socket.off("phoneOtp", onIncomingData);
       socket.off("adminSessionRevoked", onAdminSessionRevoked);
     };
-  }, [onIncomingData, navigate, handleLogOut]);
+  }, [onIncomingData, getUsers, navigate, handleLogOut]);
 
   useEffect(() => {
     getUsers().then(() => {
